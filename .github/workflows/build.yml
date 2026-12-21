@@ -1,0 +1,118 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Create files
+        run: |
+          mkdir -p app/src/main/java/com/dir3/app
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'com.dir3.app'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.dir3.app'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions { encoding 'UTF-8' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <application android:label="درع">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".FilterService" android:exported="false"
+                      android:permission="android.permission.BIND_VPN_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.net.VpnService"/>
+                      </intent-filter>
+                  </service>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/dir3/app/MainActivity.java <<'EOF'
+          package com.dir3.app;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.net.VpnService;
+          import android.os.Bundle;
+          import android.widget.Button;
+
+          public class MainActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  Button button = new Button(this);
+                  button.setText("تشغيل الحماية");
+                  button.setTextSize(24);
+                  button.setOnClickListener(v -> {
+                      Intent ask = VpnService.prepare(this);
+                      if (ask != null) startActivityForResult(ask, 1);
+                      else start();
+                  });
+                  setContentView(button);
+              }
+              @Override
+              protected void onActivityResult(int request, int result, Intent data) {
+                  if (result == RESULT_OK) start();
+              }
+              private void start() {
+                  startService(new Intent(this, FilterService.class));
+                  ((Button) findViewById(android.R.id.content)
+                      .getRootView().findViewWithTag("x") == null ? null : null).toString();
+              }
+          }
+          EOF
+          sed -i '/((Button) findViewById/,/toString();/c\        android.widget.Toast.makeText(this, "الحماية شغالة", android.widget.Toast.LENGTH_LONG).show();' app/src/main/java/com/dir3/app/MainActivity.java
+          cat > app/src/main/java/com/dir3/app/FilterService.java <<'EOF'
+          package com.dir3.app;
+          import android.content.Intent;
+          import android.net.VpnService;
+          import android.os.ParcelFileDescriptor;
+          import android.system.OsConstants;
+
+          public class FilterService extends VpnService {
+              private ParcelFileDescriptor tunnel;
+              @Override
+              public int onStartCommand(Intent intent, int flags, int id) {
+                  if (tunnel == null) {
+                      tunnel = new Builder()
+                          .setSession("درع")
+                          .addAddress("10.111.222.1", 32)
+                          .addDnsServer("185.228.168.168")
+                          .addDnsServer("185.228.169.168")
+                          .allowFamily(OsConstants.AF_INET6)
+                          .establish();
+                  }
+                  return START_STICKY;
+              }
+          }
+          EOF
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dir3-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
